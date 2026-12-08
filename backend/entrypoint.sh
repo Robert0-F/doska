@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+python manage.py migrate --noinput
+
+if ! python manage.py shell -c "from apps.boards.models import Board; import sys; sys.exit(0 if Board.objects.exists() else 1)"; then
+  python manage.py seed_demo
+fi
+
+exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 4 --timeout 60

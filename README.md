@@ -20,7 +20,7 @@
 Скопируйте папку проекта на сервер или скачайте репозиторий:
 
 ```bash
-git clone <адрес-репозитория> doska
+git clone https://github.com/Robert0-F/doska.git
 cd doska
 docker compose up -d --build
 ```

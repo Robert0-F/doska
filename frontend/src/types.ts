@@ -1,23 +1,16 @@
-export type Role =
-  | "admin"
-  | "warehouse"
-  | "plant_director"
-  | "director"
-  | "accountant"
-  | "worker";
-
-export type FieldType = "text" | "money" | "boolean";
+export type FieldType = "text" | "money" | "boolean" | "file";
 export type FieldValue = string | number | boolean | null;
 
 export interface UserBrief {
   id: number;
   username: string;
   display_name: string;
+  first_name?: string;
+  last_name?: string;
+  position?: string;
 }
 
-export interface Member extends UserBrief {
-  role: Role;
-}
+export interface Member extends UserBrief {}
 
 export interface Label {
   id: number;
@@ -31,6 +24,10 @@ export interface BoardField {
   label: string;
   field_type: FieldType;
   position: number;
+  editor_user_ids: number[];
+  column_ids: number[];
+  unlock_conditions: Condition[];
+  show_on_card: boolean;
 }
 
 export type Condition =
@@ -38,10 +35,61 @@ export type Condition =
   | { type: "flag"; field: string }
   | { type: "money_gt"; field: string; value: number }
   | { type: "money_lte"; field: string; value: number }
-  | { type: "checklist_done" };
+  | { type: "checklist_done" }
+  | { type: "assignee_set" }
+  | { type: "due_set" }
+  | { type: "label_set" };
+
+export interface BoardCard {
+  id: number;
+  title: string;
+  organization: string;
+  background: string;
+  is_admin: boolean;
+  column_count: number;
+  member_count: number;
+}
+
+export interface Person {
+  id: number;
+  username: string;
+  account: string;
+  display_name: string;
+  first_name?: string;
+  last_name?: string;
+  position?: string;
+  is_admin: boolean;
+}
+
+export interface OrgPreview {
+  id: number;
+  name: string;
+}
+
+export interface OrgPerson {
+  id: number;
+  account: string;
+  display_name: string;
+  first_name?: string;
+  last_name?: string;
+  position?: string;
+}
+
+export interface JobTitle {
+  id: number;
+  name: string;
+}
+
+export interface CardFile {
+  id: number;
+  field_key: string;
+  name: string;
+  size: number;
+  content_type: string;
+}
 
 export interface ApprovalMark {
-  role: Role;
+  role: string;
   user_id: number | null;
   display_name: string;
 }
@@ -82,6 +130,9 @@ export interface Card {
   description: string;
   position: number;
   due_date: string | null;
+  created_at: string | null;
+  archived_at: string | null;
+  archived_column_name: string;
   field_values: Record<string, FieldValue>;
   assignee_ids: number[];
   label_ids: number[];
@@ -89,6 +140,7 @@ export interface Card {
   comments: Comment[];
   activities: Activity[];
   approvals: ApprovalMark[];
+  files: CardFile[];
 }
 
 export interface Column {
@@ -103,11 +155,11 @@ export interface Transition {
   id: number;
   from_column: number;
   to_column: number;
-  allowed_roles: Role[];
+  allowed_user_ids: number[];
   require_comment: boolean;
   required_fields: string[];
   conditions: Condition[];
-  approval_roles: Role[];
+  approval_user_ids: number[];
 }
 
 export interface Board {
@@ -115,7 +167,13 @@ export interface Board {
   title: string;
   background: string;
   organization: string;
-  my_role: Role;
+  is_admin: boolean;
+  archive_enabled: boolean;
+  archive_user_ids: number[];
+  archive_viewer_ids: number[];
+  can_archive: boolean;
+  can_view_archive: boolean;
+  archive: Card[];
   members: Member[];
   labels: Label[];
   fields: BoardField[];
@@ -126,10 +184,15 @@ export interface Board {
 export interface Me {
   id: number;
   username: string;
+  account: string;
   display_name: string;
-  role: Role | null;
+  first_name?: string;
+  last_name?: string;
+  position?: string;
+  is_admin: boolean;
   organization: string | null;
-  boards: { id: number; title: string; role: Role }[];
+  organization_id: number | null;
+  boards: { id: number; title: string }[];
 }
 
 export interface MoveRequest {

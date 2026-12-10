@@ -1,20 +1,40 @@
 services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: doska
+      POSTGRES_PASSWORD: doska
+      POSTGRES_DB: doska
+    volumes:
+      - doska-pg:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U doska -d doska"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   api:
     build: ./backend
     environment:
       DJANGO_DEBUG: "0"
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-doska-office-lan-key}
       DJANGO_ALLOWED_HOSTS: "*"
-      DATABASE_PATH: /data/db.sqlite3
+      DATABASE_URL: postgres://doska:doska@db:5432/doska
+      MEDIA_ROOT: /data/media
+      LOG_DIR: /data/logs
     volumes:
       - doska-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
       interval: 5s
       timeout: 3s
       retries: 20
-      start_period: 40s
+      start_period: 180s
 
   web:
     build: ./frontend
@@ -27,3 +47,4 @@ services:
 
 volumes:
   doska-data:
+  doska-pg:

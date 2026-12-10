@@ -16,7 +16,12 @@ def make_user(org, username, role):
         password="demo",
         display_name=username,
     )
-    Membership.objects.create(user=user, organization=org, role=role)
+    Membership.objects.create(
+        user=user,
+        organization=org,
+        is_admin=role == Role.ADMIN,
+        account=username,
+    )
     return user
 
 
@@ -55,6 +60,7 @@ class MoveServiceTests(APITestCase):
             from_column=self.columns[0],
             to_column=self.columns[1],
             allowed_roles=[Role.WAREHOUSE],
+            allowed_user_ids=[self.warehouse.id],
             required_fields=["parts_confirmed"],
         )
         Transition.objects.create(
@@ -62,6 +68,7 @@ class MoveServiceTests(APITestCase):
             from_column=self.columns[1],
             to_column=self.columns[0],
             allowed_roles=[Role.WAREHOUSE],
+            allowed_user_ids=[self.warehouse.id],
             require_comment=True,
         )
         Transition.objects.create(
@@ -69,6 +76,7 @@ class MoveServiceTests(APITestCase):
             from_column=self.columns[1],
             to_column=self.columns[2],
             allowed_roles=[Role.DIRECTOR],
+            allowed_user_ids=[self.director.id],
             required_fields=["amount"],
         )
         self.card = Card.objects.create(
@@ -109,7 +117,7 @@ class MoveServiceTests(APITestCase):
                 position=0,
             )
         self.assertEqual(caught.exception.code, "role_forbidden")
-        self.assertIn("Бухгалтер", caught.exception.message)
+        self.assertIn("нельзя", caught.exception.message)
 
     def test_return_requires_comment_and_stores_it(self):
         self.card.column = self.columns[1]
@@ -200,7 +208,7 @@ class MoveServiceTests(APITestCase):
                     {
                         "from_column": self.columns[0].id,
                         "to_column": self.columns[1].id,
-                        "allowed_roles": [Role.WAREHOUSE],
+                        "allowed_user_ids": [self.warehouse.id],
                         "require_comment": False,
                         "required_fields": ["missing"],
                     }
@@ -212,24 +220,24 @@ class SeedRuleTests(APITestCase):
     def test_seeded_factory_flow(self):
         board = seed_demo()
         columns = {column.name: column for column in board.columns.all()}
-        warehouse = User.objects.get(username="warehouse")
-        accountant = User.objects.get(username="accountant")
-        plant = User.objects.get(username="plant_director")
+        klad = User.objects.get(username="Металл:klad")
+        master = User.objects.get(username="Металл:master")
+        qc = User.objects.get(username="Металл:qc")
         incoming = Card.objects.get(code="ЗК-1042")
         move_card(
-            user=warehouse,
+            user=klad,
             card_id=incoming.id,
-            to_column_id=columns["Проверка склада"].id,
+            to_column_id=columns["Проверка металла"].id,
             position=0,
         )
         incoming.refresh_from_db()
-        self.assertEqual(incoming.column_id, columns["Проверка склада"].id)
+        self.assertEqual(incoming.column_id, columns["Проверка металла"].id)
 
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=accountant,
+                user=qc,
                 card_id=incoming.id,
-                to_column_id=columns["Подтверждение деталей"].id,
+                to_column_id=columns["Раскрой"].id,
                 position=0,
             )
         self.assertEqual(caught.exception.code, "role_forbidden")
@@ -237,123 +245,123 @@ class SeedRuleTests(APITestCase):
         parts = Card.objects.get(code="ЗК-1055")
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=plant,
+                user=master,
                 card_id=parts.id,
-                to_column_id=columns["Согласование бюджета"].id,
+                to_column_id=columns["Сварка"].id,
                 position=0,
             )
         self.assertEqual(caught.exception.code, "fields_required")
-        parts.field_values = {**parts.field_values, "parts_confirmed": True}
+        parts.field_values = {**parts.field_values, "metal_ok": True}
         parts.save(update_fields=["field_values"])
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=plant,
+                user=master,
                 card_id=parts.id,
-                to_column_id=columns["Согласование бюджета"].id,
+                to_column_id=columns["Сварка"].id,
                 position=0,
             )
         self.assertEqual(caught.exception.code, "arrow_closed")
         self.assertIn("больше", caught.exception.message)
         move_card(
-            user=plant,
+            user=master,
             card_id=parts.id,
-            to_column_id=columns["В производстве"].id,
+            to_column_id=columns["Покраска"].id,
             position=0,
         )
         parts.refresh_from_db()
-        self.assertEqual(parts.column_id, columns["В производстве"].id)
+        self.assertEqual(parts.column_id, columns["Покраска"].id)
 
         closing = Card.objects.get(code="ЗК-1011")
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=accountant,
+                user=qc,
                 card_id=closing.id,
-                to_column_id=columns["Заказ закрыт"].id,
+                to_column_id=columns["Отгрузка"].id,
                 position=0,
             )
         self.assertEqual(caught.exception.code, "comment_required")
         move_card(
-            user=accountant,
+            user=qc,
             card_id=closing.id,
-            to_column_id=columns["Заказ закрыт"].id,
+            to_column_id=columns["Отгрузка"].id,
             position=0,
-            comment="Оплата поступила",
+            comment="Геометрия в допуске",
         )
         closing.refresh_from_db()
-        self.assertEqual(closing.column_id, columns["Заказ закрыт"].id)
+        self.assertEqual(closing.column_id, columns["Отгрузка"].id)
 
     def test_seeded_fork_and_two_signatures(self):
         board = seed_demo()
         columns = {column.name: column for column in board.columns.all()}
-        plant = User.objects.get(username="plant_director")
-        director = User.objects.get(username="director")
+        master = User.objects.get(username="Металл:master")
+        welder = User.objects.get(username="Металл:welder")
         frame = Card.objects.get(code="ЗК-1033")
         bolts = Card.objects.get(code="ЗК-1060")
 
         move_card(
-            user=plant,
+            user=master,
             card_id=bolts.id,
-            to_column_id=columns["В производстве"].id,
+            to_column_id=columns["Покраска"].id,
             position=0,
         )
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=plant,
+                user=master,
                 card_id=frame.id,
-                to_column_id=columns["В производстве"].id,
+                to_column_id=columns["Покраска"].id,
                 position=0,
             )
         self.assertEqual(caught.exception.code, "fields_required")
 
-        frame.field_values = {**frame.field_values, "parts_confirmed": True}
+        frame.field_values = {**frame.field_values, "metal_ok": True}
         frame.save(update_fields=["field_values"])
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=plant,
+                user=master,
                 card_id=frame.id,
-                to_column_id=columns["В производстве"].id,
+                to_column_id=columns["Покраска"].id,
                 position=0,
             )
         self.assertEqual(caught.exception.code, "arrow_closed")
         move_card(
-            user=plant,
+            user=master,
             card_id=frame.id,
-            to_column_id=columns["Согласование бюджета"].id,
+            to_column_id=columns["Сварка"].id,
             position=0,
         )
         frame.refresh_from_db()
-        self.assertEqual(frame.column_id, columns["Согласование бюджета"].id)
+        self.assertEqual(frame.column_id, columns["Сварка"].id)
 
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=director,
+                user=welder,
                 card_id=frame.id,
-                to_column_id=columns["В производстве"].id,
+                to_column_id=columns["Покраска"].id,
                 position=0,
             )
-        self.assertIn("Директор завода", caught.exception.message)
-        self.assertIn("Директор", caught.exception.message)
+        self.assertIn("Ольга Раина", caught.exception.message)
+        self.assertIn("Сергей Ким", caught.exception.message)
 
-        approve_card(user=plant, card_id=frame.id)
+        approve_card(user=master, card_id=frame.id)
         with self.assertRaises(MoveError) as caught:
             move_card(
-                user=director,
+                user=welder,
                 card_id=frame.id,
-                to_column_id=columns["В производстве"].id,
+                to_column_id=columns["Покраска"].id,
                 position=0,
             )
-        self.assertIn("не хватает подписи: Директор", caught.exception.message)
-        self.assertNotIn("Директор завода", caught.exception.message)
+        self.assertIn("не хватает подписи: Сергей Ким", caught.exception.message)
+        self.assertNotIn("Ольга Раина", caught.exception.message)
 
-        approve_card(user=director, card_id=frame.id)
+        approve_card(user=welder, card_id=frame.id)
         move_card(
-            user=director,
+            user=welder,
             card_id=frame.id,
-            to_column_id=columns["В производстве"].id,
+            to_column_id=columns["Покраска"].id,
             position=0,
         )
         frame.refresh_from_db()
-        self.assertEqual(frame.column_id, columns["В производстве"].id)
+        self.assertEqual(frame.column_id, columns["Покраска"].id)
         self.assertEqual(Approval.objects.filter(card=frame).count(), 0)
 
 
@@ -388,6 +396,7 @@ class ArrowConditionTests(APITestCase):
             from_column=self.parts,
             to_column=self.production,
             allowed_roles=[Role.PLANT_DIRECTOR],
+            allowed_user_ids=[self.plant.id],
             required_fields=["parts_confirmed"],
             conditions=[{"type": "money_lte", "field": "amount", "value": 500000}],
         )
@@ -396,6 +405,7 @@ class ArrowConditionTests(APITestCase):
             from_column=self.parts,
             to_column=self.budget,
             allowed_roles=[Role.PLANT_DIRECTOR],
+            allowed_user_ids=[self.plant.id],
             required_fields=["parts_confirmed"],
             conditions=[{"type": "money_gt", "field": "amount", "value": 500000}],
         )
@@ -404,7 +414,9 @@ class ArrowConditionTests(APITestCase):
             from_column=self.budget,
             to_column=self.production,
             allowed_roles=[Role.DIRECTOR, Role.PLANT_DIRECTOR],
+            allowed_user_ids=[self.director.id, self.plant.id],
             approval_roles=[Role.PLANT_DIRECTOR, Role.DIRECTOR],
+            approval_user_ids=[self.plant.id, self.director.id],
             conditions=[{"type": "checklist_done"}],
         )
         self.small = Card.objects.create(
@@ -442,13 +454,13 @@ class ArrowConditionTests(APITestCase):
         ChecklistItem.objects.filter(checklist=checklist).update(done=True)
         with self.assertRaises(MoveError) as caught:
             move_card(user=self.director, card_id=self.large.id, to_column_id=self.production.id, position=0)
-        self.assertIn("не хватает подписи: Директор завода, Директор", caught.exception.message)
+        self.assertIn("не хватает подписи: plant, boss", caught.exception.message)
 
         approve_card(user=self.plant, card_id=self.large.id)
         with self.assertRaises(MoveError) as caught:
             move_card(user=self.director, card_id=self.large.id, to_column_id=self.production.id, position=0)
-        self.assertIn("не хватает подписи: Директор", caught.exception.message)
-        self.assertNotIn("Директор завода", caught.exception.message)
+        self.assertIn("не хватает подписи: boss", caught.exception.message)
+        self.assertNotIn("plant", caught.exception.message)
 
         approve_card(user=self.director, card_id=self.large.id)
         ChecklistItem.objects.filter(checklist=checklist).update(done=False)
@@ -480,15 +492,15 @@ class ArrowConditionTests(APITestCase):
                 {
                     "from_column": self.parts.id,
                     "to_column": self.production.id,
-                    "allowed_roles": [Role.PLANT_DIRECTOR],
+                    "allowed_user_ids": [self.plant.id],
                     "conditions": [{"type": "money_gt", "field": "amount", "value": 500000}],
-                    "approval_roles": [Role.DIRECTOR],
+                    "approval_user_ids": [self.director.id],
                 }
             ],
         )
         rule = Transition.objects.get(from_column=self.parts, to_column=self.production)
         self.assertEqual(rule.conditions, [{"type": "money_gt", "field": "amount", "value": 500000}])
-        self.assertEqual(rule.approval_roles, [Role.DIRECTOR])
+        self.assertEqual(rule.approval_user_ids, [self.director.id])
 
         with self.assertRaises(WorkflowError):
             replace_workflow(
@@ -498,7 +510,7 @@ class ArrowConditionTests(APITestCase):
                     {
                         "from_column": self.parts.id,
                         "to_column": self.budget.id,
-                        "allowed_roles": [Role.PLANT_DIRECTOR],
+                        "allowed_user_ids": [self.plant.id],
                         "conditions": [{"type": "money_gt", "field": "missing", "value": 1}],
                     }
                 ],

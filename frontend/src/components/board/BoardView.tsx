@@ -43,6 +43,8 @@ function locate(columns: Column[], cardId: number): { columnId: number; index: n
 export function BoardView({
   board,
   mineOnly,
+  query,
+  labelId,
   meId,
   onMove,
   onReorderColumns,
@@ -54,6 +56,8 @@ export function BoardView({
 }: {
   board: Board;
   mineOnly: boolean;
+  query: string;
+  labelId: number | null;
   meId: number;
   onMove: (request: MoveRequest) => Promise<void>;
   onReorderColumns: (ids: number[]) => Promise<void>;
@@ -93,16 +97,17 @@ export function BoardView({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const members = new Map(board.members.map((member) => [member.id, member]));
   const labels = new Map(board.labels.map((label) => [label.id, label]));
-  const isAdmin = board.my_role === "admin";
-  const dragEnabled = !mineOnly;
+  const isAdmin = board.is_admin;
+  const needle = query.trim().toLowerCase();
+  const filtering = mineOnly || needle.length > 0 || labelId != null;
+  const dragEnabled = !filtering;
 
   function allows(from: number, to: number): boolean {
     if (from === to) return true;
-    if (board.my_role === "admin") return true;
+    if (board.is_admin) return true;
     const rule = board.transitions.find((item) => item.from_column === from && item.to_column === to);
-    return Boolean(rule && rule.allowed_roles.includes(board.my_role));
+    return Boolean(rule && rule.allowed_user_ids.includes(meId));
   }
 
   function placeCard(activeKey: string, overKey: string) {
@@ -218,8 +223,8 @@ export function BoardView({
       (item) => item.from_column === origin.columnId && item.to_column === place.columnId,
     );
     const sourceCard = board.columns.flatMap((column) => column.cards).find((card) => card.id === cardId);
-    if (place.columnId !== origin.columnId && board.my_role !== "admin" && rule && sourceCard) {
-      const reasons = arrowReasons(sourceCard, rule, board.fields);
+    if (place.columnId !== origin.columnId && !board.is_admin && rule && sourceCard) {
+      const reasons = arrowReasons(sourceCard, rule, board.fields, board.members);
       if (reasons.length) {
         const next = cloneColumns(board.columns);
         layoutRef.current = next;
@@ -229,7 +234,7 @@ export function BoardView({
         return;
       }
     }
-    if (place.columnId !== origin.columnId && board.my_role !== "admin" && rule?.require_comment) {
+    if (place.columnId !== origin.columnId && !board.is_admin && rule?.require_comment) {
       setPending(request);
       setNote("");
       return;
@@ -281,17 +286,21 @@ export function BoardView({
         <div className="board-canvas">
           <SortableContext items={columns.map((column) => `column-${column.id}`)} strategy={horizontalListSortingStrategy}>
             {columns.map((column) => {
-              const cards = mineOnly
-                ? column.cards.filter((card) => card.assignee_ids.includes(meId))
-                : column.cards;
+              let cards = column.cards;
+              if (mineOnly) cards = cards.filter((card) => card.assignee_ids.includes(meId));
+              if (needle) {
+                cards = cards.filter((card) => card.title.toLowerCase().includes(needle) || card.code.toLowerCase().includes(needle));
+              }
+              if (labelId != null) cards = cards.filter((card) => card.label_ids.includes(labelId));
               return (
                 <ColumnView
                   key={column.id}
                   column={column}
                   cards={cards}
-                  members={members}
+                  fields={board.fields}
                   labels={labels}
                   isAdmin={isAdmin}
+                  isLast={board.columns.length <= 1}
                   dragEnabled={dragEnabled}
                   forbidden={hoverForbidden && hoverColumn === column.id}
                   onOpen={(cardId) => {
@@ -329,7 +338,7 @@ export function BoardView({
           ) : null}
         </div>
         <DragOverlay>
-          {activeCard ? <CardFace card={activeCard} members={members} labels={labels} overlay /> : null}
+          {activeCard ? <CardFace card={activeCard} fields={board.fields} labels={labels} overlay /> : null}
         </DragOverlay>
       </DndContext>
       {pending ? (

@@ -4,12 +4,12 @@ from apps.boards.seed import DEMO_PASSWORD, seed_demo
 
 
 class Command(BaseCommand):
-    help = "Создаёт демо-завод, роли, доску заказов и правила стадий"
+    help = "Создаёт демо-организации Металл и Дерево со своими досками и сотрудниками"
 
     def handle(self, *args, **options):
         board = seed_demo()
         self.stdout.write(
             self.style.SUCCESS(
-                f"Доска «{board.title}» готова. Логин — роль, пароль — {DEMO_PASSWORD}."
+                f"Доски готовы, в том числе «{board.title}». Пароль сотрудников — {DEMO_PASSWORD}."
             )
         )

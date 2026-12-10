@@ -3,8 +3,10 @@
 __pycache__/
 *.py[cod]
 db.sqlite3
+media/
 node_modules/
 dist/
 .DS_Store
 *.log
+logs/
 .env

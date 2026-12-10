@@ -2,10 +2,13 @@ from datetime import date
 
 from django.db import transaction
 from django.db.models import Max
+from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.models import Membership, User
 from apps.workflow.models import BoardField, FieldType
+from apps.workflow.services import field_gate_reasons
 
+from .audit import record_audit
 from .models import Activity, Board, Card, Checklist, ChecklistItem, Column, Comment, Label
 
 
@@ -18,6 +21,15 @@ class CardError(Exception):
 
 def record(card: Card, actor, kind: str, payload: dict | None = None) -> None:
     Activity.objects.create(card=card, actor=actor, kind=kind, payload=payload or {})
+
+
+def refuse_archived(card: Card) -> None:
+    if card.archived_at is not None:
+        raise CardError("Заказ в архиве", "archived", 400)
+
+
+def last_column(board: Board) -> Column | None:
+    return board.columns.order_by("-position", "-id").first()
 
 
 def _board_of_column(column: Column) -> Board:
@@ -48,10 +60,32 @@ def rename_column(column: Column, name: str) -> None:
     column.save(update_fields=["name"])
 
 
+def _int_ids(raw) -> list[int]:
+    cleaned: list[int] = []
+    for item in raw or []:
+        try:
+            cleaned.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return cleaned
+
+
+@transaction.atomic
 def delete_column(column: Column) -> None:
-    if column.cards.exists():
+    if column.cards.filter(archived_at__isnull=True).exists():
         raise CardError("Сначала перенесите карточки из колонки")
     board = column.board
+    if board.columns.count() <= 1:
+        raise CardError("На доске должна остаться хотя бы одна колонка")
+    keeper = board.columns.exclude(pk=column.pk).order_by("position", "id").first()
+    if keeper is not None:
+        column.cards.filter(archived_at__isnull=False).update(column=keeper)
+    gone = column.id
+    for field in board.fields.all():
+        stages = [item for item in _int_ids(field.column_ids) if item != gone]
+        if stages != _int_ids(field.column_ids):
+            field.column_ids = stages
+            field.save(update_fields=["column_ids"])
     column.delete()
     for index, item in enumerate(board.columns.order_by("position", "id")):
         if item.position != index:
@@ -82,7 +116,7 @@ def create_card(*, user, board: Board, column_id: int, title: str) -> Card:
     column = Column.objects.filter(pk=column_id, board=board).first()
     if column is None:
         raise CardError("Колонка не найдена", "not_found", 404)
-    position = column.cards.count()
+    position = column.cards.filter(archived_at__isnull=True).count()
     card = Card.objects.create(
         column=column,
         title=text,
@@ -118,6 +152,7 @@ def _normalize(field: BoardField, value):
 
 @transaction.atomic
 def update_card(*, user, card: Card, data: dict) -> None:
+    refuse_archived(card)
     board = card.column.board
     changed_parts: list[str] = []
 
@@ -161,10 +196,17 @@ def update_card(*, user, card: Card, data: dict) -> None:
         labels: list[str] = []
         for key, value in incoming.items():
             field = fields.get(key)
-            if field is None:
+            if field is None or field.field_type == FieldType.FILE:
                 continue
             normalized = _normalize(field, value)
             if merged.get(key) != normalized:
+                reasons = field_gate_reasons(card, field, user, fields)
+                if reasons:
+                    raise CardError(
+                        f"Поле «{field.label}» закрыто: " + "; ".join(reasons),
+                        "field_locked",
+                        400,
+                    )
                 merged[key] = normalized
                 labels.append(field.label)
         if labels:
@@ -212,6 +254,7 @@ def update_card(*, user, card: Card, data: dict) -> None:
 
 
 def add_comment(*, user, card: Card, body: str) -> Comment:
+    refuse_archived(card)
     text = body.strip()
     if not text:
         raise CardError("Комментарий пустой")
@@ -235,6 +278,7 @@ def create_label(*, board: Board, name: str, color: str) -> Label:
 
 
 def add_checklist(*, card: Card, title: str) -> Checklist:
+    refuse_archived(card)
     text = title.strip() or "Состав заказа"
     if len(text) > 200:
         raise CardError("Название списка слишком длинное")
@@ -243,6 +287,7 @@ def add_checklist(*, card: Card, title: str) -> Checklist:
 
 
 def add_checklist_item(*, checklist: Checklist, text: str) -> ChecklistItem:
+    refuse_archived(checklist.card)
     body = text.strip()
     if not body:
         raise CardError("Введите пункт")
@@ -253,6 +298,7 @@ def add_checklist_item(*, checklist: Checklist, text: str) -> ChecklistItem:
 
 
 def update_checklist_item(*, item: ChecklistItem, data: dict) -> None:
+    refuse_archived(item.checklist.card)
     fields = []
     if "text" in data:
         text = str(data.get("text", "")).strip()
@@ -275,3 +321,53 @@ def board_for_card(card: Card) -> Board:
 
 def get_user(user_id: int) -> User | None:
     return User.objects.filter(pk=user_id).first()
+
+
+def _id_list(raw) -> list[int]:
+    cleaned: list[int] = []
+    for item in raw or []:
+        try:
+            user_id = int(item)
+        except (TypeError, ValueError):
+            continue
+        if user_id not in cleaned:
+            cleaned.append(user_id)
+    return cleaned
+
+
+@transaction.atomic
+def archive_card(*, user, card: Card) -> Card:
+    card = Card.objects.select_for_update().select_related("column__board").get(pk=card.pk)
+    if card.archived_at is not None:
+        raise CardError("Заказ уже в архиве", "archived", 400)
+    board = card.column.board
+    if not Membership.objects.filter(user=user, organization=board.organization).exists():
+        raise CardError("Вы не в этой организации", "forbidden", 403)
+    if not board.archive_enabled:
+        raise CardError("Архив с последней стадии выключен")
+    final = last_column(board)
+    if final is None or card.column_id != final.id:
+        name = final.name if final is not None else ""
+        raise CardError(f"В архив уходит заказ только с последней стадии «{name}»")
+    allowed = _id_list(board.archive_user_ids)
+    is_admin = Membership.objects.filter(
+        user=user, organization=board.organization, is_admin=True
+    ).exists()
+    if not is_admin and user.id not in allowed:
+        raise CardError("Отправить в архив может только тот, кого указал администратор", "forbidden", 403)
+    column_name = card.column.name
+    card.archived_at = timezone.now()
+    card.archived_by = user
+    card.archived_column_name = column_name
+    card.save(update_fields=["archived_at", "archived_by", "archived_column_name", "updated_at"])
+    record(card, user, Activity.Kind.ARCHIVED, {"column_name": column_name})
+    record_audit(
+        actor=user,
+        organization=board.organization,
+        action="card_archived",
+        object_type="card",
+        object_id=card.id,
+        message=f"{card.code} отправлен в архив из «{column_name}»",
+        payload={"column": column_name},
+    )
+    return card

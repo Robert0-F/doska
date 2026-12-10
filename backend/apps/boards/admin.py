@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Activity, Board, BoardMember, Card, Column, Comment, Label
+from .models import Activity, AuditEvent, Board, BoardMember, Card, Column, Comment, Label
 
 
 class ColumnInline(admin.TabularInline):
@@ -19,3 +19,10 @@ admin.site.register(Card)
 admin.site.register(Label)
 admin.site.register(Comment)
 admin.site.register(Activity)
+
+
+@admin.register(AuditEvent)
+class AuditEventAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "action", "message", "actor", "organization")
+    list_filter = ("action",)
+    search_fields = ("message", "action")

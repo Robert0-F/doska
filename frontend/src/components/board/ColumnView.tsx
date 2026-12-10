@@ -2,15 +2,17 @@ import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { FormEvent, useState } from "react";
-import type { Card, Column, Label, Member } from "../../types";
+import type { BoardField, Card, Column, Label } from "../../types";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { SortableCard } from "./CardItem";
 
 export function ColumnView({
   column,
   cards,
-  members,
+  fields,
   labels,
   isAdmin,
+  isLast,
   dragEnabled,
   forbidden,
   onOpen,
@@ -20,9 +22,10 @@ export function ColumnView({
 }: {
   column: Column;
   cards: Card[];
-  members: Map<number, Member>;
+  fields: BoardField[];
   labels: Map<number, Label>;
   isAdmin: boolean;
+  isLast: boolean;
   dragEnabled: boolean;
   forbidden: boolean;
   onOpen: (cardId: number) => void;
@@ -31,6 +34,7 @@ export function ColumnView({
   onCreate: (title: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState(column.name);
   const [composer, setComposer] = useState(false);
   const [title, setTitle] = useState("");
@@ -99,8 +103,8 @@ export function ColumnView({
           </button>
         )}
         <span className="column-count">{cards.length}</span>
-        {isAdmin && cards.length === 0 ? (
-          <button className="icon-btn" type="button" aria-label="Удалить колонку" onClick={onDelete}>
+        {isAdmin && cards.length === 0 && !isLast ? (
+          <button className="icon-btn" type="button" aria-label="Удалить колонку" onClick={() => setConfirmDelete(true)}>
             ×
           </button>
         ) : null}
@@ -111,7 +115,7 @@ export function ColumnView({
             <SortableCard
               key={card.id}
               card={card}
-              members={members}
+              fields={fields}
               labels={labels}
               disabled={!dragEnabled}
               onOpen={() => onOpen(card.id)}
@@ -144,6 +148,18 @@ export function ColumnView({
           + Добавить карточку
         </button>
       )}
+      {confirmDelete ? (
+        <ConfirmDialog
+          title="Убрать колонку"
+          body={`Убрать колонку «${column.name}»? Стрелки в неё и из неё пропадут. Поля, которые открывались только на этой стадии, больше не будут к ней привязаны.`}
+          confirmLabel="Убрать"
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            setConfirmDelete(false);
+            onDelete();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

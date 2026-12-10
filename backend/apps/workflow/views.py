@@ -51,6 +51,8 @@ class WorkflowView(APIView):
                 board,
                 request.data.get("fields"),
                 request.data.get("transitions"),
+                actor=request.user,
+                archive=request.data.get("archive"),
             )
 
         failed = call(action)

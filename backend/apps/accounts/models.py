@@ -11,8 +11,32 @@ class Role(models.TextChoices):
     WORKER = "worker", "Работник"
 
 
+class Position(models.Model):
+    organization = models.ForeignKey(
+        "Organization", on_delete=models.CASCADE, related_name="positions"
+    )
+    name = models.CharField("Название", max_length=120)
+
+    class Meta:
+        verbose_name = "Должность"
+        verbose_name_plural = "Должности"
+        unique_together = [("organization", "name")]
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class User(AbstractUser):
     display_name = models.CharField("Отображаемое имя", max_length=120, blank=True)
+    position = models.ForeignKey(
+        Position,
+        verbose_name="Должность",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="people",
+    )
 
     class Meta:
         verbose_name = "Пользователь"
@@ -42,12 +66,13 @@ class Membership(models.Model):
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="memberships"
     )
-    role = models.CharField("Роль", max_length=32, choices=Role.choices)
+    is_admin = models.BooleanField("Администратор организации", default=False)
+    account = models.CharField("Логин", max_length=150)
 
     class Meta:
         verbose_name = "Участие в организации"
         verbose_name_plural = "Участия в организации"
-        unique_together = [("user", "organization")]
+        unique_together = [("user", "organization"), ("organization", "account")]
 
     def __str__(self) -> str:
-        return f"{self.user} · {self.get_role_display()}"
+        return f"{self.user} · {self.organization}"

@@ -1,12 +1,16 @@
-import type { Role } from "../types";
-import { ROLE_COLOR } from "../roles";
+const COLORS = ["#0c6e9b", "#1f7a4d", "#b85c00", "#5e4db2", "#ae2e24", "#44546f"];
 
-export function Avatar({ name, role, size = 28 }: { name: string; role?: Role | null; size?: number }) {
+function colorFor(name: string): string {
+  const code = [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return COLORS[code % COLORS.length];
+}
+
+export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
   return (
     <span
       className="avatar"
       title={name}
-      style={{ width: size, height: size, background: ROLE_COLOR[role || "worker"], fontSize: size < 26 ? 11 : 13 }}
+      style={{ width: size, height: size, background: colorFor(name), fontSize: size < 26 ? 11 : 13 }}
     >
       {name.slice(0, 1).toUpperCase()}
     </span>

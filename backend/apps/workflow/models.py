@@ -6,6 +6,7 @@ class FieldType(models.TextChoices):
     TEXT = "text", "Текст"
     MONEY = "money", "Сумма"
     BOOLEAN = "boolean", "Да/нет"
+    FILE = "file", "Файл"
 
 
 class BoardField(models.Model):
@@ -14,6 +15,11 @@ class BoardField(models.Model):
     label = models.CharField(max_length=120)
     field_type = models.CharField(max_length=16, choices=FieldType.choices)
     position = models.PositiveIntegerField(default=0)
+    editor_roles = models.JSONField(default=list, blank=True)
+    editor_user_ids = models.JSONField(default=list, blank=True)
+    column_ids = models.JSONField(default=list, blank=True)
+    unlock_conditions = models.JSONField(default=list, blank=True)
+    show_on_card = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = "Поле схемы"
@@ -38,6 +44,8 @@ class Transition(models.Model):
     required_fields = models.JSONField(default=list)
     conditions = models.JSONField(default=list, blank=True)
     approval_roles = models.JSONField(default=list, blank=True)
+    allowed_user_ids = models.JSONField(default=list, blank=True)
+    approval_user_ids = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name = "Переход"
@@ -62,7 +70,7 @@ class Approval(models.Model):
     class Meta:
         verbose_name = "Подпись"
         verbose_name_plural = "Подписи"
-        unique_together = [("card", "role")]
+        unique_together = [("card", "user")]
 
     def __str__(self) -> str:
         return f"{self.role} #{self.card_id}"

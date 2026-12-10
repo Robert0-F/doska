@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { clearToken } from "../auth";
-import { roleLabel } from "../roles";
+import { personCaption } from "../people";
 import type { Me } from "../types";
 import { Avatar } from "./Avatar";
 
@@ -21,15 +21,16 @@ export function AppHeader({
   const queryClient = useQueryClient();
   return (
     <header className="app-header">
-      <Link to={boardId ? `/board/${boardId}` : "/login"} className="header-title">
+      <Link to={boardId ? `/board/${boardId}` : "/boards"} className="header-title">
         <small>{subtitle}</small>
         <strong>{title}</strong>
       </Link>
       <div className="header-actions">
         {actions}
+        {me.is_admin ? <Link className="ghost" to="/logs">Журнал</Link> : null}
         <div className="who">
-          <Avatar name={me.display_name} role={me.role} />
-          <span>{roleLabel(me.role)}</span>
+          <Avatar name={me.display_name} />
+          <span>{personCaption(me)}</span>
         </div>
         <button
           className="ghost"

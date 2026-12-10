@@ -5,7 +5,9 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DJANGO_DEBUG=0 \
-    DATABASE_PATH=/data/db.sqlite3
+    DATABASE_URL=postgres://doska:doska@db:5432/doska \
+    LOG_DIR=/data/logs \
+    MEDIA_ROOT=/data/media
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

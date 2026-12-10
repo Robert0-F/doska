@@ -1,3 +1,6 @@
+import uuid
+from pathlib import Path
+
 from django.conf import settings
 from django.db import models
 
@@ -8,6 +11,9 @@ class Board(models.Model):
     )
     title = models.CharField("Название", max_length=200)
     background = models.CharField(max_length=20, default="#0b6f9a")
+    archive_enabled = models.BooleanField("Архив с последней стадии", default=False)
+    archive_user_ids = models.JSONField(default=list, blank=True)
+    archive_viewer_ids = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name = "Доска"
@@ -23,7 +29,7 @@ class BoardMember(models.Model):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="board_memberships"
     )
-    role = models.CharField(max_length=32)
+    role = models.CharField(max_length=32, blank=True, default="")
 
     class Meta:
         verbose_name = "Участник доски"
@@ -82,6 +88,15 @@ class Card(models.Model):
         on_delete=models.SET_NULL,
         related_name="created_cards",
     )
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="archived_cards",
+    )
+    archived_column_name = models.CharField(max_length=160, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -92,6 +107,35 @@ class Card(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+
+def card_file_path(instance, filename: str) -> str:
+    suffix = Path(filename).suffix.lower()[:10]
+    return f"cards/{instance.card_id}/{uuid.uuid4().hex}{suffix}"
+
+
+class CardFile(models.Model):
+    card = models.ForeignKey(Card, on_delete=models.CASCADE, related_name="files")
+    field_key = models.SlugField(max_length=40)
+    stored = models.FileField(upload_to=card_file_path)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=120)
+    size = models.PositiveIntegerField()
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="uploaded_files",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Файл карточки"
+        verbose_name_plural = "Файлы карточки"
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return self.original_name
 
 
 class Checklist(models.Model):
@@ -143,6 +187,7 @@ class Activity(models.Model):
         ASSIGNED = "assigned", "Исполнители"
         UPDATED = "updated", "Правка"
         APPROVED = "approved", "Подпись"
+        ARCHIVED = "archived", "Архив"
 
     card = models.ForeignKey(Card, on_delete=models.CASCADE, related_name="activities")
     actor = models.ForeignKey(
@@ -159,3 +204,38 @@ class Activity(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} #{self.card_id}"
+
+
+class AuditEvent(models.Model):
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="audit_events",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="audit_events",
+    )
+    action = models.CharField(max_length=64)
+    object_type = models.CharField(max_length=64, blank=True)
+    object_id = models.CharField(max_length=64, blank=True)
+    message = models.CharField(max_length=300)
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Журнал"
+        verbose_name_plural = "Журнал действий"
+        indexes = [
+            models.Index(fields=["organization", "created_at"]),
+            models.Index(fields=["action"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.action} {self.message}"

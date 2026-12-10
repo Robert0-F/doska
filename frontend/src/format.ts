@@ -1,3 +1,11 @@
+export function formatDay(iso: string): string {
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(iso));
+}
+
 export function formatWhen(iso: string): string {
   return new Intl.DateTimeFormat("ru-RU", {
     day: "numeric",

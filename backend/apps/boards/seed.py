@@ -1,54 +1,11 @@
 from datetime import date
 
-from apps.accounts.models import Membership, Organization, Role, User
+from apps.accounts.models import Membership, Organization, Position, User
 from apps.boards.models import Activity, Board, BoardMember, Card, Checklist, ChecklistItem, Column, Comment, Label
 from apps.workflow.models import BoardField, Transition
 
 
 DEMO_PASSWORD = "demo"
-ORG_NAME = "Завод"
-
-USERS = [
-    ("admin", "Администратор", Role.ADMIN, True),
-    ("warehouse", "Склад", Role.WAREHOUSE, False),
-    ("plant_director", "Директор завода", Role.PLANT_DIRECTOR, False),
-    ("director", "Директор", Role.DIRECTOR, False),
-    ("accountant", "Бухгалтер", Role.ACCOUNTANT, False),
-    ("worker", "Работник", Role.WORKER, False),
-]
-
-COLUMNS = [
-    ("Заявка поступила", "#6b778c"),
-    ("Проверка склада", "#579dff"),
-    ("Подтверждение деталей", "#f5cd47"),
-    ("Согласование бюджета", "#e2b203"),
-    ("В производстве", "#4bce97"),
-    ("Закрывающие документы", "#9f8fef"),
-    ("Заказ закрыт", "#8c9bab"),
-]
-
-STAGE_OWNER = [
-    Role.WAREHOUSE,
-    Role.WAREHOUSE,
-    Role.PLANT_DIRECTOR,
-    Role.DIRECTOR,
-    Role.WORKER,
-    Role.ACCOUNTANT,
-    Role.ACCOUNTANT,
-]
-
-
-def _user(username: str, display_name: str, staff: bool) -> User:
-    user, _created = User.objects.get_or_create(
-        username=username,
-        defaults={"display_name": display_name},
-    )
-    user.display_name = display_name
-    user.is_staff = staff
-    user.is_superuser = staff
-    user.set_password(DEMO_PASSWORD)
-    user.save()
-    return user
 
 
 def _card(column, code, title, description, values, assignees, labels, due=None, created_by=None):
@@ -75,231 +32,243 @@ def _comment(card, author, body):
     Activity.objects.create(card=card, actor=author, kind=Activity.Kind.COMMENTED, payload={})
 
 
-def seed_demo() -> Board:
-    Organization.objects.filter(name=ORG_NAME).delete()
-    people = {
-        username: _user(username, display_name, staff)
-        for username, display_name, _role, staff in USERS
-    }
-    organization = Organization.objects.create(name=ORG_NAME)
-    for username, _display_name, role, _staff in USERS:
-        Membership.objects.create(
-            user=people[username],
-            organization=organization,
-            role=role,
-        )
+def _org(name: str):
+    Organization.objects.filter(name=name).delete()
+    return Organization.objects.create(name=name)
 
-    board = Board.objects.create(
-        organization=organization,
-        title="Заказы в производство",
-        background="#0b6f9a",
+
+def _person(org, account, first, last, job, *, admin=False):
+    position, _created = Position.objects.get_or_create(organization=org, name=job)
+    username = f"{org.name}:{account}"
+    User.objects.filter(username=username).delete()
+    user = User.objects.create_user(
+        username=username,
+        password=DEMO_PASSWORD,
+        first_name=first,
+        last_name=last,
+        display_name=f"{first} {last}",
+        position=position,
+        is_staff=admin,
+        is_superuser=admin,
     )
-    for username, _display_name, role, _staff in USERS:
-        BoardMember.objects.create(board=board, user=people[username], role=role)
+    Membership.objects.create(user=user, organization=org, is_admin=admin, account=account)
+    return user
 
-    columns = [
+
+def _board(org, title, background, people):
+    board = Board.objects.create(organization=org, title=title, background=background)
+    for person in people:
+        BoardMember.objects.create(board=board, user=person)
+    return board
+
+
+def _columns(board, specs):
+    return [
         Column.objects.create(board=board, name=name, color=color, position=index)
-        for index, (name, color) in enumerate(COLUMNS)
+        for index, (name, color) in enumerate(specs)
     ]
 
-    BoardField.objects.bulk_create(
-        [
-            BoardField(board=board, key="customer", label="Заказчик", field_type="text", position=0),
-            BoardField(board=board, key="amount", label="Сумма", field_type="money", position=1),
-            BoardField(
-                board=board,
-                key="parts_confirmed",
-                label="Детали подтверждены",
-                field_type="boolean",
-                position=2,
-            ),
-            BoardField(
-                board=board,
-                key="budget_approved",
-                label="Бюджет согласован",
-                field_type="boolean",
-                position=3,
-            ),
-        ]
+
+def _link(board, columns, start, finish, people, *, comment=False, required=None, conditions=None, approvals=None):
+    return Transition(
+        board=board,
+        from_column=columns[start],
+        to_column=columns[finish],
+        allowed_user_ids=[person.id for person in people],
+        require_comment=comment,
+        required_fields=required or [],
+        conditions=conditions or [],
+        approval_user_ids=[person.id for person in (approvals or [])],
     )
 
-    def link(start, finish, roles, *, comment=False, required=None, conditions=None, approvals=None):
-        return Transition(
-            board=board,
-            from_column=columns[start],
-            to_column=columns[finish],
-            allowed_roles=roles,
-            require_comment=comment,
-            required_fields=required or [],
-            conditions=conditions or [],
-            approval_roles=approvals or [],
-        )
 
+def _seed_metal():
+    org = _org("Металл")
+    admin = _person(org, "admin", "Иван", "Орлов", "Администратор", admin=True)
+    klad = _person(org, "klad", "Пётр", "Белов", "Кладовщик")
+    master = _person(org, "master", "Ольга", "Раина", "Мастер цеха")
+    welder = _person(org, "welder", "Сергей", "Ким", "Сварщик")
+    qc = _person(org, "qc", "Нина", "Волкова", "Контролёр ОТК")
+    board = _board(org, "Заказы металла", "#0b6f9a", [admin, klad, master, welder, qc])
+    columns = _columns(board, [
+        ("Заявка", "#6b778c"),
+        ("Проверка металла", "#579dff"),
+        ("Раскрой", "#f5cd47"),
+        ("Сварка", "#e2b203"),
+        ("Покраска", "#4bce97"),
+        ("ОТК", "#9f8fef"),
+        ("Отгрузка", "#8c9bab"),
+    ])
+    BoardField.objects.bulk_create([
+        BoardField(board=board, key="customer", label="Заказчик", field_type="text", position=0, show_on_card=True),
+        BoardField(board=board, key="amount", label="Сумма", field_type="money", position=1, show_on_card=True),
+        BoardField(
+            board=board, key="metal_ok", label="Металл проверен", field_type="boolean", position=2,
+            editor_user_ids=[klad.id], column_ids=[columns[1].id],
+        ),
+        BoardField(
+            board=board, key="weld_ok", label="Шов принят", field_type="boolean", position=3,
+            editor_user_ids=[welder.id], column_ids=[columns[3].id],
+            unlock_conditions=[{"type": "flag", "field": "metal_ok"}],
+        ),
+    ])
     small = [{"type": "money_lte", "field": "amount", "value": 500000}]
     large = [{"type": "money_gt", "field": "amount", "value": 500000}]
     transitions = [
-        link(0, 1, [Role.WAREHOUSE]),
-        link(1, 2, [Role.WAREHOUSE]),
-        link(2, 3, [Role.PLANT_DIRECTOR], required=["parts_confirmed"], conditions=large),
-        link(2, 4, [Role.PLANT_DIRECTOR], required=["parts_confirmed"], conditions=small),
-        link(
-            3,
-            4,
-            [Role.DIRECTOR, Role.PLANT_DIRECTOR],
-            approvals=[Role.PLANT_DIRECTOR, Role.DIRECTOR],
-        ),
-        link(4, 5, [Role.WORKER]),
-        link(5, 6, [Role.ACCOUNTANT], comment=True),
+        _link(board, columns, 0, 1, [klad]),
+        _link(board, columns, 1, 2, [klad], required=["metal_ok"]),
+        _link(board, columns, 2, 3, [master], required=["metal_ok"], conditions=large),
+        _link(board, columns, 2, 4, [master], required=["metal_ok"], conditions=small),
+        _link(board, columns, 3, 4, [master, welder], approvals=[master, welder]),
+        _link(board, columns, 4, 5, [welder]),
+        _link(board, columns, 5, 6, [qc], comment=True),
     ]
+    owners = [klad, klad, master, welder, welder, qc, qc]
     for index in range(1, len(columns)):
-        transitions.append(link(index, index - 1, [STAGE_OWNER[index]], comment=True))
+        transitions.append(_link(board, columns, index, index - 1, [owners[index]], comment=True))
     Transition.objects.bulk_create(transitions)
 
     urgent = Label.objects.create(board=board, name="Срочно", color="#c9372c")
-    metal = Label.objects.create(board=board, name="Металл", color="#c27c0e")
     series = Label.objects.create(board=board, name="Серия", color="#0c66e4")
-
-    warehouse = people["warehouse"]
-    plant = people["plant_director"]
-    director = people["director"]
-    worker = people["worker"]
-    accountant = people["accountant"]
-
     _card(
-        columns[0],
-        "ЗК-1042",
-        "Корпус редуктора, партия 40 шт",
-        "Заявка с площадки. Нужно принять её на склад и передать в проверку перед производством.",
+        columns[0], "ЗК-1042", "Корпус редуктора, партия 40 шт",
+        "Заявка с площадки. Кладовщик принимает металл и передаёт на проверку.",
         {"customer": "ООО «Северсталь»", "amount": 1280000},
-        [warehouse],
-        [urgent],
-        due=date(2026, 12, 18),
-        created_by=warehouse,
+        [klad], [urgent], due=date(2026, 12, 18), created_by=klad,
     )
     _card(
-        columns[2],
-        "ЗК-1060",
-        "Болты М12, дозаказ",
-        "Мелкий заказ: детали подтверждены, сумма ниже порога. Короткий путь в производство открыт, в бюджет — нет.",
-        {"customer": "ООО «Крепёж»", "amount": 86000, "parts_confirmed": True},
-        [warehouse],
-        [],
-        created_by=warehouse,
+        columns[2], "ЗК-1060", "Болты М12, дозаказ",
+        "Мелкий заказ: металл уже проверен, сумма ниже порога. Короткий путь в покраску открыт, в сварку — нет.",
+        {"customer": "ООО «Крепёж»", "amount": 86000, "metal_ok": True},
+        [klad], [], created_by=klad,
     )
     _card(
-        columns[1],
-        "ЗК-1048",
-        "Вал приводной",
-        "Склад зафиксировал, что заявка пришла. Идёт сверка остатка перед передачей на подтверждение деталей.",
+        columns[1], "ЗК-1048", "Вал приводной",
+        "Металл на проверке. Пока кладовщик не подтвердит марку, в раскрой не уйдёт.",
         {"customer": "ООО «Мотор»", "amount": 640000},
-        [warehouse],
-        [],
-        created_by=warehouse,
+        [klad], [], created_by=klad,
     )
-    parts = _card(
-        columns[2],
-        "ЗК-1055",
-        "Комплект фланцев",
-        "Производство ждёт подтверждение директора завода: нужные фланцы есть на складе.",
-        {
-            "customer": "АО «Нева-Маш»",
-            "amount": 310000,
-            "parts_confirmed": False,
-            "budget_approved": False,
-        },
-        [plant],
-        [metal],
-        due=date(2026, 12, 15),
-        created_by=warehouse,
+    flanges = _card(
+        columns[2], "ЗК-1055", "Комплект фланцев",
+        "Сумма ниже порога. После проверки металла заказ идёт сразу в покраску, минуя сварку.",
+        {"customer": "АО «Нева-Маш»", "amount": 310000, "metal_ok": False},
+        [master], [], due=date(2026, 12, 15), created_by=klad,
     )
-    _comment(parts, warehouse, "Заявку приняли, отдали на подтверждение деталей.")
-
+    _comment(flanges, klad, "Металл пришёл, жду отметку проверки перед раскроем.")
     frame = _card(
-        columns[2],
-        "ЗК-1033",
-        "Рама конвейера",
-        "Крупный заказ. Пока детали не подтверждены, обе стрелки закрыты. После подтверждения в производство напрямую всё равно нельзя — только в бюджет.",
-        {
-            "customer": "ООО «ЛенКонвейер»",
-            "amount": 2100000,
-            "parts_confirmed": False,
-            "budget_approved": False,
-        },
-        [plant],
-        [urgent],
-        due=date(2026, 12, 5),
-        created_by=warehouse,
+        columns[2], "ЗК-1033", "Рама конвейера",
+        "Крупный заказ. После проверки металла его нельзя отправить сразу в покраску — только в сварку, и там нужны две подписи.",
+        {"customer": "ООО «ЛенКонвейер»", "amount": 2100000, "metal_ok": False},
+        [master], [urgent], due=date(2026, 12, 5), created_by=klad,
     )
-    _comment(frame, warehouse, "Сумма выше порога, после деталей заказ пойдёт на согласование бюджета.")
-
-    production = _card(
-        columns[4],
-        "ЗК-1020",
-        "Крышка подшипника, серия",
-        "Бюджет согласован, заказ запущен. Состав работы — в списке ниже.",
-        {
-            "customer": "ПАО «Балтика Маш»",
-            "amount": 890000,
-            "parts_confirmed": True,
-            "budget_approved": True,
-        },
-        [worker],
-        [series],
-        due=date(2026, 12, 22),
-        created_by=director,
+    _comment(frame, klad, "Сумма выше порога, после проверки рама пойдёт на сварку.")
+    paint = _card(
+        columns[4], "ЗК-1020", "Крышка подшипника, серия",
+        "Сварка и подписи пройдены, заказ в покраске.",
+        {"customer": "ПАО «Балтика Маш»", "amount": 890000, "metal_ok": True, "weld_ok": True},
+        [welder], [series], due=date(2026, 12, 22), created_by=master,
     )
-    checklist = Checklist.objects.create(card=production, title="Состав заказа", position=0)
-    for index, text in enumerate(["Отливка крышек", "Механообработка", "Контроль ОТК"]):
-        ChecklistItem.objects.create(
-            checklist=checklist,
-            text=text,
-            done=index == 0,
-            position=index,
-        )
-    _comment(production, director, "Бюджет согласован, серию запускаем.")
-
+    checklist = Checklist.objects.create(card=paint, title="Состав заказа", position=0)
+    for index, text in enumerate(["Грунт", "Эмаль", "Сушка"]):
+        ChecklistItem.objects.create(checklist=checklist, text=text, done=index == 0, position=index)
+    _comment(paint, master, "Шов принят, отдаём в покраску.")
     closing = _card(
-        columns[5],
-        "ЗК-1011",
-        "Опора узла",
-        "Производство сдало заказ. Бухгалтерия отмечает, что закрывающие поступления прошли.",
-        {
-            "customer": "ООО «Опора»",
-            "amount": 450000,
-            "parts_confirmed": True,
-            "budget_approved": True,
-        },
-        [accountant],
-        [],
-        created_by=worker,
+        columns[5], "ЗК-1011", "Опора узла",
+        "Покраска сдана. Контролёр закрывает заказ комментарием и отправляет на отгрузку.",
+        {"customer": "ООО «Опора»", "amount": 450000, "metal_ok": True, "weld_ok": True},
+        [qc], [], created_by=welder,
     )
-    _comment(closing, worker, "Узел собран, акт передан в бухгалтерию.")
-
-    closed = _card(
-        columns[6],
-        "ЗК-1004",
-        "Кронштейн крепления",
-        "Поступления отмечены, заказ закрыт.",
-        {
-            "customer": "ООО «Крепёж»",
-            "amount": 120000,
-            "parts_confirmed": True,
-            "budget_approved": True,
-        },
-        [accountant],
-        [],
-        created_by=accountant,
+    _comment(closing, welder, "Узел покрашен, акт передан в ОТК.")
+    shipped = _card(
+        columns[6], "ЗК-1004", "Кронштейн крепления",
+        "ОТК принял, заказ уехал заказчику.",
+        {"customer": "ООО «Крепёж»", "amount": 120000, "metal_ok": True, "weld_ok": True},
+        [qc], [], created_by=qc,
     )
-    Activity.objects.create(
-        card=closed,
-        actor=accountant,
-        kind=Activity.Kind.MOVED,
-        payload={
-            "from_column_id": columns[5].id,
-            "from_column_name": columns[5].name,
-            "to_column_id": columns[6].id,
-            "to_column_name": columns[6].name,
-        },
-    )
-    _comment(closed, accountant, "Оплата и накладная получены, заказ закрыт.")
+    _comment(shipped, qc, "Геометрия в допуске, отгрузили.")
     return board
+
+
+def _seed_wood():
+    org = _org("Дерево")
+    admin = _person(org, "admin", "Мария", "Лесная", "Администратор", admin=True)
+    measure = _person(org, "measure", "Артём", "Соснов", "Замерщик")
+    carpenter = _person(org, "carpenter", "Илья", "Дубов", "Столяр")
+    painter = _person(org, "painter", "Елена", "Берёзова", "Маляр")
+    board = _board(org, "Столярные заказы", "#1f7a4d", [admin, measure, carpenter, painter])
+    columns = _columns(board, [
+        ("Замер", "#6b778c"),
+        ("Раскрой", "#c27c0e"),
+        ("Сборка", "#579dff"),
+        ("Шлифовка", "#f5cd47"),
+        ("Покрытие", "#9f8fef"),
+        ("Установка", "#4bce97"),
+    ])
+    BoardField.objects.bulk_create([
+        BoardField(board=board, key="customer", label="Заказчик", field_type="text", position=0, show_on_card=True),
+        BoardField(board=board, key="amount", label="Сумма", field_type="money", position=1, show_on_card=True),
+        BoardField(
+            board=board, key="measured", label="Замер сняли", field_type="boolean", position=2,
+            editor_user_ids=[measure.id], column_ids=[columns[0].id],
+        ),
+        BoardField(
+            board=board, key="sanded", label="Отшлифовано", field_type="boolean", position=3,
+            editor_user_ids=[carpenter.id], column_ids=[columns[3].id],
+            unlock_conditions=[{"type": "flag", "field": "measured"}],
+        ),
+    ])
+    transitions = [
+        _link(board, columns, 0, 1, [measure], required=["measured"]),
+        _link(board, columns, 1, 2, [carpenter]),
+        _link(board, columns, 2, 3, [carpenter]),
+        _link(board, columns, 3, 4, [painter], required=["sanded"]),
+        _link(board, columns, 4, 5, [measure], comment=True),
+    ]
+    owners = [measure, carpenter, carpenter, carpenter, painter, measure]
+    for index in range(1, len(columns)):
+        transitions.append(_link(board, columns, index, index - 1, [owners[index]], comment=True))
+    Transition.objects.bulk_create(transitions)
+    oak = Label.objects.create(board=board, name="Дуб", color="#8b5a2b")
+    rush = Label.objects.create(board=board, name="Срок горит", color="#c9372c")
+    _card(
+        columns[0], "ДР-210", "Кухня на Кирочную",
+        "Нужен выезд на замер. Пока замер не отмечен, в раскрой карточку не пустят.",
+        {"customer": "Семья Ковалёвых", "amount": 640000},
+        [measure], [rush], due=date(2026, 12, 20), created_by=measure,
+    )
+    _card(
+        columns[2], "ДР-188", "Дверь из ясеня",
+        "Раскрой готов, столяр собирает полотно.",
+        {"customer": "Кафе «Берёзка»", "amount": 92000, "measured": True},
+        [carpenter], [oak], created_by=measure,
+    )
+    _card(
+        columns[3], "ДР-174", "Лестница на второй свет",
+        "Сборка сдана. Шлифовку отмечает столяр, и только после этого маляр открывает покрытие.",
+        {"customer": "Дом на Крестовском", "amount": 780000, "measured": True, "sanded": False},
+        [carpenter], [oak], due=date(2026, 12, 28), created_by=carpenter,
+    )
+    _card(
+        columns[4], "ДР-161", "Подоконники, три окна",
+        "Шлифовка готова, Елена кладёт масло.",
+        {"customer": "ООО «Паркет-Сервис»", "amount": 54000, "measured": True, "sanded": True},
+        [painter], [], created_by=carpenter,
+    )
+    installed = _card(
+        columns[5], "ДР-140", "Стеллаж в кабинет",
+        "Покрытие высохло, замерщик ставит стеллаж у заказчика.",
+        {"customer": "ИП Новиков", "amount": 38000, "measured": True, "sanded": True},
+        [measure], [], created_by=painter,
+    )
+    _comment(installed, painter, "Масло высохло, можно везти на установку.")
+    return board
+
+
+def seed_demo() -> Board:
+    Organization.objects.filter(name="Завод").delete()
+    User.objects.filter(username__in=[
+        "admin", "warehouse", "plant_director", "director", "accountant", "worker",
+    ]).delete()
+    metal = _seed_metal()
+    _seed_wood()
+    return metal
